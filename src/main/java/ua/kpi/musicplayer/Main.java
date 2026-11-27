@@ -30,7 +30,7 @@ public class Main {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> server.stop(0)));
 
         server.start();
-        IO.println("Server started: http://localhost:" + PORT);
+        ServerLogger.info("Server started: http://localhost:" + PORT);
     }
 
     private static void handleHealth(HttpExchange exchange) throws IOException {
@@ -39,6 +39,7 @@ public class Main {
 
     private static void handleTracks(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
+        ServerLogger.info(method + " " + exchange.getRequestURI());
 
         try {
             switch (method) {
@@ -48,7 +49,7 @@ public class Main {
                 default -> sendJson(exchange, 405, error("Method not allowed"));
             }
         } catch (Exception e) {
-            IO.println("Request failed: " + e.getMessage());
+            ServerLogger.error("Request failed: " + e.getMessage());
             sendJson(exchange, 500, error("Internal server error"));
         }
     }
@@ -65,11 +66,13 @@ public class Main {
         try {
             track = GSON.fromJson(body, Track.class);
         } catch (JsonSyntaxException e) {
+            logBadRequest(exchange, "Invalid JSON", body);
             sendJson(exchange, 400, error("Invalid JSON"));
             return;
         }
 
         if (track == null) {
+            logBadRequest(exchange, "Request body is empty", body);
             sendJson(exchange, 400, error("Request body is empty"));
             return;
         }
@@ -80,6 +83,7 @@ public class Main {
 
         if (isBlank(track.getTitle()) || isBlank(track.getArtist())
                 || isBlank(track.getLocation()) || track.getDurationSeconds() <= 0) {
+            logBadRequest(exchange, "Fields title, artist, durationSeconds and location are required", body);
             sendJson(exchange, 400, error("Fields title, artist, durationSeconds and location are required"));
             return;
         }
@@ -92,6 +96,8 @@ public class Main {
         Long id = extractId(exchange);
 
         if (id == null) {
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            logBadRequest(exchange, "Missing or invalid track id", body);
             sendJson(exchange, 400, error("Missing or invalid track id"));
             return;
         }
@@ -142,6 +148,11 @@ public class Main {
 
     private static String error(String message) {
         return GSON.toJson(Map.of("error", message));
+    }
+
+    private static void logBadRequest(HttpExchange exchange, String reason, String body) {
+        ServerLogger.warn(exchange.getRequestMethod() + " " + exchange.getRequestURI()
+                + " 400: " + reason + " | body: " + body);
     }
 
     private static void sendJson(HttpExchange exchange, int status, String json) throws IOException {

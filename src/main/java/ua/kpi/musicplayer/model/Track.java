@@ -8,6 +8,7 @@ public class Track {
     private int durationSeconds;
     private long durationMs;
     private String location;
+    private String fileName;
 
     public Track() {
     }
@@ -75,5 +76,13 @@ public class Track {
 
     public void setLocation(String location) {
         this.location = location;
+    }
+
+    public String getFileName() {
+        return fileName;
+    }
+
+    public void setFileName(String fileName) {
+        this.fileName = fileName;
     }
 }

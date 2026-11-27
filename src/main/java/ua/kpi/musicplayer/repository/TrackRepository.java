@@ -31,22 +31,44 @@ public class TrackRepository {
                     artist TEXT NOT NULL,
                     album TEXT,
                     duration_seconds INTEGER NOT NULL,
-                    location TEXT NOT NULL
+                    location TEXT NOT NULL,
+                    file_name TEXT
                 )
                 """;
 
         try (Connection connection = connect();
              Statement statement = connection.createStatement()) {
             statement.execute(sql);
+            addFileNameColumnIfMissing(connection);
         } catch (SQLException e) {
             throw new RuntimeException("Failed to create tracks table", e);
         }
     }
 
+    private void addFileNameColumnIfMissing(Connection connection) throws SQLException {
+        boolean exists = false;
+
+        try (Statement statement = connection.createStatement();
+             ResultSet resultSet = statement.executeQuery("PRAGMA table_info(tracks)")) {
+            while (resultSet.next()) {
+                if ("file_name".equals(resultSet.getString("name"))) {
+                    exists = true;
+                    break;
+                }
+            }
+        }
+
+        if (!exists) {
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("ALTER TABLE tracks ADD COLUMN file_name TEXT");
+            }
+        }
+    }
+
     public Track save(Track track) {
         String sql = """
-                INSERT INTO tracks (title, artist, album, duration_seconds, location)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO tracks (title, artist, album, duration_seconds, location, file_name)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """;
 
         try (Connection connection = connect();
@@ -56,6 +78,7 @@ public class TrackRepository {
             statement.setString(3, track.getAlbum());
             statement.setInt(4, track.getDurationSeconds());
             statement.setString(5, track.getLocation());
+            statement.setString(6, track.getFileName());
             statement.executeUpdate();
 
             try (ResultSet keys = statement.getGeneratedKeys()) {
@@ -72,27 +95,47 @@ public class TrackRepository {
     }
 
     public List<Track> findAll() {
-        String sql = "SELECT id, title, artist, album, duration_seconds, location FROM tracks ORDER BY id";
+        String sql = "SELECT id, title, artist, album, duration_seconds, location, file_name FROM tracks ORDER BY id";
         List<Track> tracks = new ArrayList<>();
 
         try (Connection connection = connect();
              PreparedStatement statement = connection.prepareStatement(sql);
              ResultSet resultSet = statement.executeQuery()) {
             while (resultSet.next()) {
-                Track track = new Track();
-                track.setId(resultSet.getLong("id"));
-                track.setTitle(resultSet.getString("title"));
-                track.setArtist(resultSet.getString("artist"));
-                track.setAlbum(resultSet.getString("album"));
-                track.setDurationSeconds(resultSet.getInt("duration_seconds"));
-                track.setLocation(resultSet.getString("location"));
-                tracks.add(track);
+                tracks.add(readTrack(resultSet));
             }
         } catch (SQLException e) {
             throw new RuntimeException("Failed to load tracks", e);
         }
 
         return tracks;
+    }
+
+    public Track findById(long id) {
+        String sql = "SELECT id, title, artist, album, duration_seconds, location, file_name FROM tracks WHERE id = ?";
+
+        try (Connection connection = connect();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, id);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() ? readTrack(resultSet) : null;
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to load track", e);
+        }
+    }
+
+    private Track readTrack(ResultSet resultSet) throws SQLException {
+        Track track = new Track();
+        track.setId(resultSet.getLong("id"));
+        track.setTitle(resultSet.getString("title"));
+        track.setArtist(resultSet.getString("artist"));
+        track.setAlbum(resultSet.getString("album"));
+        track.setDurationSeconds(resultSet.getInt("duration_seconds"));
+        track.setLocation(resultSet.getString("location"));
+        track.setFileName(resultSet.getString("file_name"));
+        return track;
     }
 
     public boolean deleteById(long id) {

@@ -10,22 +10,29 @@ import ua.kpi.musicplayer.repository.PlaylistRepository;
 import ua.kpi.musicplayer.repository.TrackRepository;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 public class Main {
     private static final int PORT = 8080;
     private static final String DB_PATH = "tracks.db";
+    private static final Path MEDIA_DIR = Path.of("media").toAbsolutePath().normalize();
 
     private static final Gson GSON = new Gson();
     private static final TrackRepository REPOSITORY = new TrackRepository(DB_PATH);
     private static final PlaylistRepository PLAYLIST_REPOSITORY = new PlaylistRepository(DB_PATH);
 
     public static void main(String[] args) throws IOException {
+        Files.createDirectories(MEDIA_DIR);
+
         HttpServer server = HttpServer.create(new InetSocketAddress(PORT), 0);
 
         server.createContext("/health", Main::handleHealth);
@@ -44,9 +51,29 @@ public class Main {
 
     private static void handleTracks(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
+        String path = exchange.getRequestURI().getPath();
         ServerLogger.info(method + " " + exchange.getRequestURI());
 
         try {
+            if (path.startsWith("/tracks/") && path.endsWith("/file")) {
+                Long fileTrackId = parseId(path.substring("/tracks/".length(), path.length() - "/file".length()));
+
+                if (fileTrackId == null) {
+                    ServerLogger.warn("Track file requested with invalid id: " + path);
+                    sendJson(exchange, 404, error("Track not found"));
+                } else if ("GET".equals(method)) {
+                    handleGetTrackFile(exchange, fileTrackId);
+                } else {
+                    sendJson(exchange, 405, error("Method not allowed"));
+                }
+                return;
+            }
+
+            if ("POST".equals(method) && "/tracks/upload".equals(path)) {
+                handleUploadTrack(exchange);
+                return;
+            }
+
             switch (method) {
                 case "GET" -> handleGetTracks(exchange);
                 case "POST" -> handleCreateTrack(exchange);
@@ -62,6 +89,41 @@ public class Main {
     private static void handleGetTracks(HttpExchange exchange) throws IOException {
         List<Track> tracks = REPOSITORY.findAll();
         sendJson(exchange, 200, GSON.toJson(tracks));
+    }
+
+    private static void handleGetTrackFile(HttpExchange exchange, long id) throws IOException {
+        Track track = REPOSITORY.findById(id);
+
+        if (track == null) {
+            ServerLogger.warn("Track file requested, track not found: id=" + id);
+            sendJson(exchange, 404, error("Track not found"));
+            return;
+        }
+
+        if (isBlank(track.getFileName())) {
+            ServerLogger.warn("Track file requested, no file stored: id=" + id);
+            sendJson(exchange, 404, error("Track has no stored file"));
+            return;
+        }
+
+        Path file = MEDIA_DIR.resolve(track.getFileName()).normalize();
+
+        if (!file.startsWith(MEDIA_DIR) || !Files.isRegularFile(file)) {
+            ServerLogger.warn("Track file requested, file missing: id=" + id + ", file=" + track.getFileName());
+            sendJson(exchange, 404, error("File not found"));
+            return;
+        }
+
+        exchange.getResponseHeaders().set("Content-Type", audioContentType(track.getFileName()));
+        exchange.sendResponseHeaders(200, Files.size(file));
+
+        try (InputStream in = Files.newInputStream(file);
+             OutputStream out = exchange.getResponseBody()) {
+            in.transferTo(out);
+        }
+
+        ServerLogger.info("Track file sent: id=" + id + ", file=" + track.getFileName()
+                + ", size=" + Files.size(file));
     }
 
     private static void handleCreateTrack(HttpExchange exchange) throws IOException {
@@ -101,6 +163,91 @@ public class Main {
         }
 
         Track saved = REPOSITORY.save(track);
+        sendJson(exchange, 201, GSON.toJson(saved));
+    }
+
+    /**
+     * Accepts multipart/form-data with a required file part named "file"
+     * and optional text fields: title, artist, durationSeconds.
+     */
+    private static void handleUploadTrack(HttpExchange exchange) throws IOException {
+        String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
+        String boundary = extractBoundary(contentType);
+
+        if (boundary == null) {
+            ServerLogger.warn("POST /tracks/upload 400: invalid Content-Type: " + contentType);
+            sendJson(exchange, 400, error("Content-Type must be multipart/form-data with boundary"));
+            return;
+        }
+
+        byte[] body = exchange.getRequestBody().readAllBytes();
+        String text = new String(body, StandardCharsets.ISO_8859_1);
+
+        String title = null;
+        String artist = null;
+        String originalFileName = null;
+        byte[] fileBytes = null;
+        int durationSeconds = 0;
+
+        for (String part : text.split(Pattern.quote("--" + boundary))) {
+            int headerEnd = part.indexOf("\r\n\r\n");
+            if (headerEnd < 0) {
+                continue;
+            }
+
+            String headers = part.substring(0, headerEnd);
+            String value = part.substring(headerEnd + 4);
+
+            if (value.endsWith("\r\n")) {
+                value = value.substring(0, value.length() - 2);
+            }
+
+            String name = partParam(headers, "name");
+            String fileName = partParam(headers, "filename");
+
+            if ("file".equals(name) && fileName != null) {
+                originalFileName = stripPath(fileName);
+                fileBytes = value.getBytes(StandardCharsets.ISO_8859_1);
+            } else if ("title".equals(name)) {
+                title = value;
+            } else if ("artist".equals(name)) {
+                artist = value;
+            } else if ("durationSeconds".equals(name)) {
+                try {
+                    durationSeconds = Integer.parseInt(value.trim());
+                } catch (NumberFormatException ignored) {
+                    durationSeconds = 0;
+                }
+            }
+        }
+
+        if (fileBytes == null || fileBytes.length == 0 || isBlank(originalFileName)) {
+            ServerLogger.warn("POST /tracks/upload 400: file part 'file' is required");
+            sendJson(exchange, 400, error("File part 'file' is required"));
+            return;
+        }
+
+        String storedName = System.currentTimeMillis() + "_" + sanitizeFileName(originalFileName);
+        Path target = MEDIA_DIR.resolve(storedName);
+        Files.write(target, fileBytes);
+
+        Track track = new Track();
+        track.setTitle(isBlank(title) ? fileNameWithoutExtension(originalFileName) : title);
+        track.setArtist(isBlank(artist) ? "Unknown Artist" : artist);
+        track.setDurationSeconds(durationSeconds);
+        track.setLocation(originalFileName);
+        track.setFileName(storedName);
+
+        Track saved;
+        try {
+            saved = REPOSITORY.save(track);
+        } catch (RuntimeException e) {
+            Files.deleteIfExists(target);
+            throw e;
+        }
+
+        ServerLogger.info("Track file uploaded: id=" + saved.getId() + ", file=" + storedName
+                + ", size=" + fileBytes.length);
         sendJson(exchange, 201, GSON.toJson(saved));
     }
 
@@ -175,6 +322,73 @@ public class Main {
         ServerLogger.info("Playlist saved: id=" + saved.getId() + ", name=" + saved.getName()
                 + ", tracks=" + saved.getLocations().size());
         sendJson(exchange, 201, GSON.toJson(saved));
+    }
+
+    private static String extractBoundary(String contentType) {
+        if (contentType == null || !contentType.toLowerCase().startsWith("multipart/form-data")) {
+            return null;
+        }
+
+        for (String part : contentType.split(";")) {
+            String value = part.trim();
+
+            if (value.startsWith("boundary=")) {
+                String boundary = value.substring("boundary=".length());
+
+                if (boundary.length() > 1 && boundary.startsWith("\"") && boundary.endsWith("\"")) {
+                    boundary = boundary.substring(1, boundary.length() - 1);
+                }
+
+                return boundary.isBlank() ? null : boundary;
+            }
+        }
+
+        return null;
+    }
+
+    private static String partParam(String headers, String param) {
+        String lower = headers.toLowerCase();
+        int index = lower.indexOf(param + "=\"");
+
+        if (index < 0) {
+            return null;
+        }
+
+        int start = index + param.length() + 2;
+        int end = headers.indexOf('"', start);
+        return end < 0 ? null : headers.substring(start, end);
+    }
+
+    private static String stripPath(String fileName) {
+        int slash = Math.max(fileName.lastIndexOf('/'), fileName.lastIndexOf('\\'));
+        return slash >= 0 ? fileName.substring(slash + 1) : fileName;
+    }
+
+    private static String sanitizeFileName(String fileName) {
+        String clean = stripPath(fileName).replaceAll("[^A-Za-z0-9._-]", "_");
+        return clean.isBlank() ? "track" : clean;
+    }
+
+    private static String audioContentType(String fileName) {
+        String lower = fileName.toLowerCase();
+
+        if (lower.endsWith(".mp3")) {
+            return "audio/mpeg";
+        }
+        if (lower.endsWith(".wav")) {
+            return "audio/wav";
+        }
+        if (lower.endsWith(".ogg")) {
+            return "audio/ogg";
+        }
+        if (lower.endsWith(".flac")) {
+            return "audio/flac";
+        }
+        if (lower.endsWith(".m4a") || lower.endsWith(".aac")) {
+            return "audio/mp4";
+        }
+
+        return "application/octet-stream";
     }
 
     /**

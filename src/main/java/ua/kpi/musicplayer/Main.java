@@ -19,6 +19,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 public class Main {
@@ -26,7 +28,7 @@ public class Main {
     private static final String DB_PATH = "tracks.db";
     private static final Path MEDIA_DIR = Path.of("media").toAbsolutePath().normalize();
     private static final List<String> AUDIO_EXTENSIONS =
-            List.of(".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac");
+            List.of(".mp3", ".flac", ".ogg", ".wav", ".aiff", ".au");
 
     private static final Gson GSON = new Gson();
     private static final TrackRepository REPOSITORY = new TrackRepository(DB_PATH);
@@ -37,12 +39,17 @@ public class Main {
         scanMediaDirectory();
 
         HttpServer server = HttpServer.create(new InetSocketAddress(PORT), 0);
+        ExecutorService executor = Executors.newFixedThreadPool(4);
+        server.setExecutor(executor);
 
         server.createContext("/health", Main::handleHealth);
         server.createContext("/tracks", Main::handleTracks);
         server.createContext("/playlists", Main::handlePlaylists);
 
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> server.stop(0)));
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            server.stop(0);
+            executor.shutdown();
+        }));
 
         server.start();
         ServerLogger.info("Server started: http://localhost:" + PORT);
@@ -220,7 +227,7 @@ public class Main {
 
     /**
      * Accepts multipart/form-data with a required file part named "file"
-     * and optional text fields: title, artist, durationSeconds.
+     * and optional text fields: title, artist, album, durationSeconds.
      */
     private static void handleUploadTrack(HttpExchange exchange) throws IOException {
         String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
@@ -237,6 +244,7 @@ public class Main {
 
         String title = null;
         String artist = null;
+        String album = null;
         String originalFileName = null;
         byte[] fileBytes = null;
         int durationSeconds = 0;
@@ -264,6 +272,8 @@ public class Main {
                 title = value;
             } else if ("artist".equals(name)) {
                 artist = value;
+            } else if ("album".equals(name)) {
+                album = value;
             } else if ("durationSeconds".equals(name)) {
                 try {
                     durationSeconds = Integer.parseInt(value.trim());
@@ -286,6 +296,7 @@ public class Main {
         Track track = new Track();
         track.setTitle(isBlank(title) ? fileNameWithoutExtension(originalFileName) : title);
         track.setArtist(isBlank(artist) ? "Unknown Artist" : artist);
+        track.setAlbum(isBlank(album) ? null : album);
         track.setDurationSeconds(durationSeconds);
         track.setLocation(originalFileName);
         track.setFileName(storedName);
@@ -515,8 +526,11 @@ public class Main {
         if (lower.endsWith(".flac")) {
             return "audio/flac";
         }
-        if (lower.endsWith(".m4a") || lower.endsWith(".aac")) {
-            return "audio/mp4";
+        if (lower.endsWith(".aiff") || lower.endsWith(".aif")) {
+            return "audio/aiff";
+        }
+        if (lower.endsWith(".au")) {
+            return "audio/basic";
         }
 
         return "application/octet-stream";

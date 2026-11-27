@@ -6,6 +6,7 @@ public class Track {
     private String artist;
     private String album;
     private int durationSeconds;
+    private long durationMs;
     private String location;
 
     public Track() {
@@ -15,8 +16,8 @@ public class Track {
         this.title = title;
         this.artist = artist;
         this.album = album;
-        this.durationSeconds = durationSeconds;
         this.location = location;
+        setDurationSeconds(durationSeconds);
     }
 
     public long getId() {
@@ -57,6 +58,15 @@ public class Track {
 
     public void setDurationSeconds(int durationSeconds) {
         this.durationSeconds = durationSeconds;
+        this.durationMs = durationSeconds * 1000L;
+    }
+
+    public long getDurationMs() {
+        return durationMs;
+    }
+
+    public void setDurationMs(long durationMs) {
+        this.durationMs = durationMs;
     }
 
     public String getLocation() {

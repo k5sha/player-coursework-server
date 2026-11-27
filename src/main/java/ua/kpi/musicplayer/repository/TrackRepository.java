@@ -64,6 +64,7 @@ public class TrackRepository {
                 }
             }
 
+            track.setDurationMs(track.getDurationSeconds() * 1000L);
             return track;
         } catch (SQLException e) {
             throw new RuntimeException("Failed to save track", e);

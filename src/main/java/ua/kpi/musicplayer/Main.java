@@ -74,6 +74,10 @@ public class Main {
             return;
         }
 
+        if (track.getDurationSeconds() <= 0 && track.getDurationMs() > 0) {
+            track.setDurationSeconds((int) (track.getDurationMs() / 1000));
+        }
+
         if (isBlank(track.getTitle()) || isBlank(track.getArtist())
                 || isBlank(track.getLocation()) || track.getDurationSeconds() <= 0) {
             sendJson(exchange, 400, error("Fields title, artist, durationSeconds and location are required"));

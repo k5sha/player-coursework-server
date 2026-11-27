@@ -4,13 +4,16 @@ import com.google.gson.Gson;
 import com.google.gson.JsonSyntaxException;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import ua.kpi.musicplayer.model.Playlist;
 import ua.kpi.musicplayer.model.Track;
+import ua.kpi.musicplayer.repository.PlaylistRepository;
 import ua.kpi.musicplayer.repository.TrackRepository;
 
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -20,12 +23,14 @@ public class Main {
 
     private static final Gson GSON = new Gson();
     private static final TrackRepository REPOSITORY = new TrackRepository(DB_PATH);
+    private static final PlaylistRepository PLAYLIST_REPOSITORY = new PlaylistRepository(DB_PATH);
 
     public static void main(String[] args) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(PORT), 0);
 
         server.createContext("/health", Main::handleHealth);
         server.createContext("/tracks", Main::handleTracks);
+        server.createContext("/playlists", Main::handlePlaylists);
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> server.stop(0)));
 
@@ -115,6 +120,61 @@ public class Main {
         } else {
             sendJson(exchange, 404, error("Track not found"));
         }
+    }
+
+    private static void handlePlaylists(HttpExchange exchange) throws IOException {
+        String method = exchange.getRequestMethod();
+        ServerLogger.info(method + " " + exchange.getRequestURI());
+
+        try {
+            switch (method) {
+                case "GET" -> handleGetPlaylists(exchange);
+                case "POST" -> handleCreatePlaylist(exchange);
+                default -> sendJson(exchange, 405, error("Method not allowed"));
+            }
+        } catch (Exception e) {
+            ServerLogger.error("Request failed: " + e.getMessage());
+            sendJson(exchange, 500, error("Internal server error"));
+        }
+    }
+
+    private static void handleGetPlaylists(HttpExchange exchange) throws IOException {
+        List<Playlist> playlists = PLAYLIST_REPOSITORY.findAll();
+        sendJson(exchange, 200, GSON.toJson(playlists));
+    }
+
+    private static void handleCreatePlaylist(HttpExchange exchange) throws IOException {
+        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+
+        Playlist playlist;
+        try {
+            playlist = GSON.fromJson(body, Playlist.class);
+        } catch (JsonSyntaxException e) {
+            logBadRequest(exchange, "Invalid JSON", body);
+            sendJson(exchange, 400, error("Invalid JSON"));
+            return;
+        }
+
+        if (playlist == null) {
+            logBadRequest(exchange, "Request body is empty", body);
+            sendJson(exchange, 400, error("Request body is empty"));
+            return;
+        }
+
+        if (isBlank(playlist.getName())) {
+            logBadRequest(exchange, "Field name is required", body);
+            sendJson(exchange, 400, error("Field name is required"));
+            return;
+        }
+
+        if (playlist.getLocations() == null) {
+            playlist.setLocations(new ArrayList<>());
+        }
+
+        Playlist saved = PLAYLIST_REPOSITORY.save(playlist);
+        ServerLogger.info("Playlist saved: id=" + saved.getId() + ", name=" + saved.getName()
+                + ", tracks=" + saved.getLocations().size());
+        sendJson(exchange, 201, GSON.toJson(saved));
     }
 
     /**

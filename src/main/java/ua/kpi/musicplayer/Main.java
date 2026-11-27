@@ -225,10 +225,6 @@ public class Main {
         sendJson(exchange, 201, GSON.toJson(saved));
     }
 
-    /**
-     * Accepts multipart/form-data with a required file part named "file"
-     * and optional text fields: title, artist, album, durationSeconds.
-     */
     private static void handleUploadTrack(HttpExchange exchange) throws IOException {
         String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
         String boundary = extractBoundary(contentType);
@@ -536,9 +532,7 @@ public class Main {
         return "application/octet-stream";
     }
 
-    /**
-     * Supports both DELETE /tracks/5 and DELETE /tracks?id=5.
-     */
+
     private static Long extractId(HttpExchange exchange) {
         String path = exchange.getRequestURI().getPath();
         String prefix = "/tracks/";

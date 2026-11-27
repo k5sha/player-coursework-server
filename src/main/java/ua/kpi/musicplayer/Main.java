@@ -81,11 +81,18 @@ public class Main {
             track.setDurationSeconds((int) (track.getDurationMs() / 1000));
         }
 
-        if (isBlank(track.getTitle()) || isBlank(track.getArtist())
-                || isBlank(track.getLocation()) || track.getDurationSeconds() <= 0) {
-            logBadRequest(exchange, "Fields title, artist, durationSeconds and location are required", body);
-            sendJson(exchange, 400, error("Fields title, artist, durationSeconds and location are required"));
+        if (isBlank(track.getLocation()) || track.getDurationSeconds() <= 0) {
+            logBadRequest(exchange, "Fields durationSeconds and location are required", body);
+            sendJson(exchange, 400, error("Fields durationSeconds and location are required"));
             return;
+        }
+
+        if (isBlank(track.getTitle())) {
+            track.setTitle(fileNameWithoutExtension(track.getLocation()));
+        }
+
+        if (isBlank(track.getArtist())) {
+            track.setArtist("Unknown Artist");
         }
 
         Track saved = REPOSITORY.save(track);
@@ -144,6 +151,22 @@ public class Main {
 
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private static String fileNameWithoutExtension(String location) {
+        String name = location;
+
+        int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+
+        int dot = name.lastIndexOf('.');
+        if (dot > 0) {
+            name = name.substring(0, dot);
+        }
+
+        return name.isBlank() ? "Unknown Track" : name;
     }
 
     private static String error(String message) {

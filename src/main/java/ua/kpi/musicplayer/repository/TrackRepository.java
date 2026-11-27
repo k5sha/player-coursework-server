@@ -1,0 +1,108 @@
+package ua.kpi.musicplayer.repository;
+
+import ua.kpi.musicplayer.model.Track;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+
+public class TrackRepository {
+    private final String dbUrl;
+
+    public TrackRepository(String dbPath) {
+        this.dbUrl = "jdbc:sqlite:" + dbPath;
+        createTable();
+    }
+
+    private Connection connect() throws SQLException {
+        return DriverManager.getConnection(dbUrl);
+    }
+
+    private void createTable() {
+        String sql = """
+                CREATE TABLE IF NOT EXISTS tracks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    artist TEXT NOT NULL,
+                    album TEXT,
+                    duration_seconds INTEGER NOT NULL,
+                    location TEXT NOT NULL
+                )
+                """;
+
+        try (Connection connection = connect();
+             Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to create tracks table", e);
+        }
+    }
+
+    public Track save(Track track) {
+        String sql = """
+                INSERT INTO tracks (title, artist, album, duration_seconds, location)
+                VALUES (?, ?, ?, ?, ?)
+                """;
+
+        try (Connection connection = connect();
+             PreparedStatement statement = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            statement.setString(1, track.getTitle());
+            statement.setString(2, track.getArtist());
+            statement.setString(3, track.getAlbum());
+            statement.setInt(4, track.getDurationSeconds());
+            statement.setString(5, track.getLocation());
+            statement.executeUpdate();
+
+            try (ResultSet keys = statement.getGeneratedKeys()) {
+                if (keys.next()) {
+                    track.setId(keys.getLong(1));
+                }
+            }
+
+            return track;
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to save track", e);
+        }
+    }
+
+    public List<Track> findAll() {
+        String sql = "SELECT id, title, artist, album, duration_seconds, location FROM tracks ORDER BY id";
+        List<Track> tracks = new ArrayList<>();
+
+        try (Connection connection = connect();
+             PreparedStatement statement = connection.prepareStatement(sql);
+             ResultSet resultSet = statement.executeQuery()) {
+            while (resultSet.next()) {
+                Track track = new Track();
+                track.setId(resultSet.getLong("id"));
+                track.setTitle(resultSet.getString("title"));
+                track.setArtist(resultSet.getString("artist"));
+                track.setAlbum(resultSet.getString("album"));
+                track.setDurationSeconds(resultSet.getInt("duration_seconds"));
+                track.setLocation(resultSet.getString("location"));
+                tracks.add(track);
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to load tracks", e);
+        }
+
+        return tracks;
+    }
+
+    public boolean deleteById(long id) {
+        String sql = "DELETE FROM tracks WHERE id = ?";
+
+        try (Connection connection = connect();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, id);
+            return statement.executeUpdate() > 0;
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to delete track", e);
+        }
+    }
+}

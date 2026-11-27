@@ -381,6 +381,7 @@ public class Main {
             switch (method) {
                 case "GET" -> handleGetPlaylists(exchange);
                 case "POST" -> handleCreatePlaylist(exchange);
+                case "DELETE" -> handleDeletePlaylist(exchange);
                 default -> sendJson(exchange, 405, error("Method not allowed"));
             }
         } catch (Exception e) {
@@ -424,6 +425,34 @@ public class Main {
 
         Playlist saved = PLAYLIST_REPOSITORY.save(playlist);
         sendJson(exchange, 201, GSON.toJson(saved));
+    }
+
+    private static void handleDeletePlaylist(HttpExchange exchange) throws IOException {
+        String path = exchange.getRequestURI().getPath();
+        String prefix = "/playlists/";
+
+        if (!path.startsWith(prefix)) {
+            ServerLogger.warn("Playlist delete requested without id: " + path);
+            sendJson(exchange, 400, error("Missing or invalid playlist id"));
+            return;
+        }
+
+        Long id = parseId(path.substring(prefix.length()));
+
+        if (id == null) {
+            ServerLogger.warn("Playlist delete requested with invalid id: " + path);
+            sendJson(exchange, 400, error("Missing or invalid playlist id"));
+            return;
+        }
+
+        if (!PLAYLIST_REPOSITORY.deleteById(id)) {
+            ServerLogger.warn("Playlist not found for delete: id=" + id);
+            sendJson(exchange, 404, error("Playlist not found"));
+            return;
+        }
+
+        ServerLogger.info("Playlist deleted: id=" + id);
+        sendJson(exchange, 200, "{\"status\":\"deleted\",\"id\":" + id + "}");
     }
 
     private static String extractBoundary(String contentType) {

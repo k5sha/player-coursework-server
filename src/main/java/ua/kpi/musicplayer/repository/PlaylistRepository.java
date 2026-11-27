@@ -126,4 +126,16 @@ public class PlaylistRepository {
 
         return playlists;
     }
+
+    public boolean deleteById(long id) {
+        String sql = "DELETE FROM playlists WHERE id = ?";
+
+        try (Connection connection = connect();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, id);
+            return statement.executeUpdate() > 0;
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to delete playlist", e);
+        }
+    }
 }

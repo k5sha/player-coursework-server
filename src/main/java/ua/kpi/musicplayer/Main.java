@@ -313,11 +313,63 @@ public class Main {
             return;
         }
 
-        if (REPOSITORY.deleteById(id)) {
-            exchange.sendResponseHeaders(204, -1);
-            exchange.close();
-        } else {
+        Track track = REPOSITORY.findById(id);
+
+        if (track == null) {
+            ServerLogger.warn("Track not found for delete: id=" + id);
             sendJson(exchange, 404, error("Track not found"));
+            return;
+        }
+
+        if (!REPOSITORY.deleteById(id)) {
+            ServerLogger.warn("Track not found for delete: id=" + id);
+            sendJson(exchange, 404, error("Track not found"));
+            return;
+        }
+
+        ServerLogger.info("Track deleted: id=" + id + ", title=" + track.getTitle());
+        deleteTrackFile(id, track);
+
+        exchange.sendResponseHeaders(204, -1);
+        exchange.close();
+    }
+
+    private static void deleteTrackFile(long trackId, Track track) {
+        String fileName = track.getFileName();
+
+        if (isBlank(fileName)) {
+            String location = track.getLocation();
+
+            if (!isBlank(location) && location.startsWith("media/")) {
+                fileName = location.substring("media/".length());
+            }
+        }
+
+        if (isBlank(fileName)) {
+            return;
+        }
+
+        if (REPOSITORY.existsByFileName(fileName)) {
+            ServerLogger.info("Track file kept, used by other tracks: id=" + trackId + ", file=" + fileName);
+            return;
+        }
+
+        Path file = MEDIA_DIR.resolve(fileName).normalize();
+
+        if (!file.startsWith(MEDIA_DIR) || file.equals(MEDIA_DIR)) {
+            ServerLogger.warn("Refused to delete file outside media dir: id=" + trackId + ", file=" + fileName);
+            return;
+        }
+
+        try {
+            if (Files.deleteIfExists(file)) {
+                ServerLogger.info("Track file deleted: id=" + trackId + ", file=" + fileName);
+            } else {
+                ServerLogger.warn("Track file not found on disk: id=" + trackId + ", file=" + fileName);
+            }
+        } catch (IOException e) {
+            ServerLogger.error("Failed to delete track file: id=" + trackId + ", file=" + fileName
+                    + ", error=" + e.getMessage());
         }
     }
 

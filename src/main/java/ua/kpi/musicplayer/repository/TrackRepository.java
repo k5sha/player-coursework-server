@@ -111,6 +111,21 @@ public class TrackRepository {
         return tracks;
     }
 
+    public boolean existsByFileName(String fileName) {
+        String sql = "SELECT 1 FROM tracks WHERE file_name = ? LIMIT 1";
+
+        try (Connection connection = connect();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, fileName);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next();
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to check track by file name", e);
+        }
+    }
+
     public Track findById(long id) {
         String sql = "SELECT id, title, artist, album, duration_seconds, location, file_name FROM tracks WHERE id = ?";
 

@@ -2,6 +2,7 @@ package ua.kpi.musicplayer.repository;
 
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
+import ua.kpi.musicplayer.ServerLogger;
 import ua.kpi.musicplayer.model.Playlist;
 
 import java.lang.reflect.Type;
@@ -48,6 +49,26 @@ public class PlaylistRepository {
     }
 
     public Playlist save(Playlist playlist) {
+        Long existingId = findIdByName(playlist.getName());
+
+        if (existingId != null) {
+            String sql = "UPDATE playlists SET locations = ? WHERE id = ?";
+
+            try (Connection connection = connect();
+                 PreparedStatement statement = connection.prepareStatement(sql)) {
+                statement.setString(1, GSON.toJson(playlist.getLocations()));
+                statement.setLong(2, existingId);
+                statement.executeUpdate();
+
+                playlist.setId(existingId);
+                ServerLogger.info("Playlist updated: id=" + existingId + ", name=" + playlist.getName()
+                        + ", tracks=" + playlist.getLocations().size());
+                return playlist;
+            } catch (SQLException e) {
+                throw new RuntimeException("Failed to update playlist", e);
+            }
+        }
+
         String sql = "INSERT INTO playlists (name, locations) VALUES (?, ?)";
 
         try (Connection connection = connect();
@@ -62,9 +83,26 @@ public class PlaylistRepository {
                 }
             }
 
+            ServerLogger.info("Playlist created: id=" + playlist.getId() + ", name=" + playlist.getName()
+                    + ", tracks=" + playlist.getLocations().size());
             return playlist;
         } catch (SQLException e) {
             throw new RuntimeException("Failed to save playlist", e);
+        }
+    }
+
+    private Long findIdByName(String name) {
+        String sql = "SELECT id FROM playlists WHERE name = ? LIMIT 1";
+
+        try (Connection connection = connect();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, name);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() ? resultSet.getLong("id") : null;
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Failed to find playlist by name", e);
         }
     }
 

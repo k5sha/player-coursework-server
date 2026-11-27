@@ -25,6 +25,8 @@ public class Main {
     private static final int PORT = 8080;
     private static final String DB_PATH = "tracks.db";
     private static final Path MEDIA_DIR = Path.of("media").toAbsolutePath().normalize();
+    private static final List<String> AUDIO_EXTENSIONS =
+            List.of(".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac");
 
     private static final Gson GSON = new Gson();
     private static final TrackRepository REPOSITORY = new TrackRepository(DB_PATH);
@@ -32,6 +34,7 @@ public class Main {
 
     public static void main(String[] args) throws IOException {
         Files.createDirectories(MEDIA_DIR);
+        scanMediaDirectory();
 
         HttpServer server = HttpServer.create(new InetSocketAddress(PORT), 0);
 
@@ -43,6 +46,55 @@ public class Main {
 
         server.start();
         ServerLogger.info("Server started: http://localhost:" + PORT);
+    }
+
+    private static void scanMediaDirectory() {
+        List<Path> files;
+
+        try (var stream = Files.list(MEDIA_DIR)) {
+            files = stream.filter(Files::isRegularFile)
+                    .filter(Main::isAudioFile)
+                    .sorted()
+                    .toList();
+        } catch (IOException e) {
+            ServerLogger.error("Media scan failed: " + e.getMessage());
+            return;
+        }
+
+        int imported = 0;
+
+        for (Path file : files) {
+            String fileName = file.getFileName().toString();
+
+            if (REPOSITORY.existsByFileName(fileName)) {
+                continue;
+            }
+
+            Track track = new Track();
+            track.setTitle(fileNameWithoutExtension(fileName));
+            track.setArtist("Unknown Artist");
+            track.setDurationSeconds(0);
+            track.setLocation("media/" + fileName);
+            track.setFileName(fileName);
+
+            REPOSITORY.save(track);
+            imported++;
+            ServerLogger.info("Media track imported: id=" + track.getId() + ", file=" + fileName);
+        }
+
+        ServerLogger.info("Media scan finished: files=" + files.size() + ", imported=" + imported);
+    }
+
+    private static boolean isAudioFile(Path file) {
+        String lower = file.getFileName().toString().toLowerCase();
+
+        for (String extension : AUDIO_EXTENSIONS) {
+            if (lower.endsWith(extension)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void handleHealth(HttpExchange exchange) throws IOException {
@@ -319,8 +371,6 @@ public class Main {
         }
 
         Playlist saved = PLAYLIST_REPOSITORY.save(playlist);
-        ServerLogger.info("Playlist saved: id=" + saved.getId() + ", name=" + saved.getName()
-                + ", tracks=" + saved.getLocations().size());
         sendJson(exchange, 201, GSON.toJson(saved));
     }
 

@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonSyntaxException;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import ua.kpi.musicplayer.config.AppConfig;
 import ua.kpi.musicplayer.model.Playlist;
 import ua.kpi.musicplayer.model.Track;
 import ua.kpi.musicplayer.repository.PlaylistRepository;
@@ -24,21 +25,37 @@ import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 public class Main {
-    private static final int PORT = 8080;
-    private static final String DB_PATH = "tracks.db";
-    private static final Path MEDIA_DIR = Path.of("media").toAbsolutePath().normalize();
+    private static int port = AppConfig.DEFAULT_PORT;
+    private static String dbPath = AppConfig.DEFAULT_DB_PATH;
+    private static Path mediaDir =
+            Path.of(AppConfig.DEFAULT_MEDIA_DIR).toAbsolutePath().normalize();
     private static final List<String> AUDIO_EXTENSIONS =
-            List.of(".mp3", ".flac", ".ogg", ".wav", ".aiff", ".au");
+            List.of(".mp3", ".flac", ".ogg", ".wav", ".aiff", ".aif", ".au");
 
     private static final Gson GSON = new Gson();
-    private static final TrackRepository REPOSITORY = new TrackRepository(DB_PATH);
-    private static final PlaylistRepository PLAYLIST_REPOSITORY = new PlaylistRepository(DB_PATH);
+    private static TrackRepository repository;
+    private static PlaylistRepository playlistRepository;
 
     public static void main(String[] args) throws IOException {
-        Files.createDirectories(MEDIA_DIR);
+        AppConfig config = AppConfig.load(args);
+        port = config.port();
+        dbPath = config.dbPath().toString();
+        mediaDir = config.mediaDir().toAbsolutePath().normalize();
+
+        Path database = Path.of(dbPath).toAbsolutePath().normalize();
+        Path databaseParent = database.getParent();
+        if (databaseParent != null) {
+            Files.createDirectories(databaseParent);
+        }
+        Files.createDirectories(mediaDir);
+
+        repository = new TrackRepository(dbPath);
+        playlistRepository = new PlaylistRepository(dbPath);
+        ServerLogger.info("Configuration: " + config.summary());
+
         scanMediaDirectory();
 
-        HttpServer server = HttpServer.create(new InetSocketAddress(PORT), 0);
+        HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);
         ExecutorService executor = Executors.newFixedThreadPool(4);
         server.setExecutor(executor);
 
@@ -52,13 +69,13 @@ public class Main {
         }));
 
         server.start();
-        ServerLogger.info("Server started: http://localhost:" + PORT);
+        ServerLogger.info("Server started: http://localhost:" + port);
     }
 
     private static void scanMediaDirectory() {
         List<Path> files;
 
-        try (var stream = Files.list(MEDIA_DIR)) {
+        try (var stream = Files.list(mediaDir)) {
             files = stream.filter(Files::isRegularFile)
                     .filter(Main::isAudioFile)
                     .sorted()
@@ -73,7 +90,7 @@ public class Main {
         for (Path file : files) {
             String fileName = file.getFileName().toString();
 
-            if (REPOSITORY.existsByFileName(fileName)) {
+            if (repository.existsByFileName(fileName)) {
                 continue;
             }
 
@@ -84,7 +101,7 @@ public class Main {
             track.setLocation("media/" + fileName);
             track.setFileName(fileName);
 
-            REPOSITORY.save(track);
+            repository.save(track);
             imported++;
             ServerLogger.info("Media track imported: id=" + track.getId() + ", file=" + fileName);
         }
@@ -146,12 +163,12 @@ public class Main {
     }
 
     private static void handleGetTracks(HttpExchange exchange) throws IOException {
-        List<Track> tracks = REPOSITORY.findAll();
+        List<Track> tracks = repository.findAll();
         sendJson(exchange, 200, GSON.toJson(tracks));
     }
 
     private static void handleGetTrackFile(HttpExchange exchange, long id) throws IOException {
-        Track track = REPOSITORY.findById(id);
+        Track track = repository.findById(id);
 
         if (track == null) {
             ServerLogger.warn("Track file requested, track not found: id=" + id);
@@ -165,9 +182,9 @@ public class Main {
             return;
         }
 
-        Path file = MEDIA_DIR.resolve(track.getFileName()).normalize();
+        Path file = mediaDir.resolve(track.getFileName()).normalize();
 
-        if (!file.startsWith(MEDIA_DIR) || !Files.isRegularFile(file)) {
+        if (!file.startsWith(mediaDir) || !Files.isRegularFile(file)) {
             ServerLogger.warn("Track file requested, file missing: id=" + id + ", file=" + track.getFileName());
             sendJson(exchange, 404, error("File not found"));
             return;
@@ -221,7 +238,7 @@ public class Main {
             track.setArtist("Unknown Artist");
         }
 
-        Track saved = REPOSITORY.save(track);
+        Track saved = repository.save(track);
         sendJson(exchange, 201, GSON.toJson(saved));
     }
 
@@ -286,7 +303,7 @@ public class Main {
         }
 
         String storedName = System.currentTimeMillis() + "_" + sanitizeFileName(originalFileName);
-        Path target = MEDIA_DIR.resolve(storedName);
+        Path target = mediaDir.resolve(storedName);
         Files.write(target, fileBytes);
 
         Track track = new Track();
@@ -299,7 +316,7 @@ public class Main {
 
         Track saved;
         try {
-            saved = REPOSITORY.save(track);
+            saved = repository.save(track);
         } catch (RuntimeException e) {
             Files.deleteIfExists(target);
             throw e;
@@ -320,7 +337,7 @@ public class Main {
             return;
         }
 
-        Track track = REPOSITORY.findById(id);
+        Track track = repository.findById(id);
 
         if (track == null) {
             ServerLogger.warn("Track not found for delete: id=" + id);
@@ -328,7 +345,7 @@ public class Main {
             return;
         }
 
-        if (!REPOSITORY.deleteById(id)) {
+        if (!repository.deleteById(id)) {
             ServerLogger.warn("Track not found for delete: id=" + id);
             sendJson(exchange, 404, error("Track not found"));
             return;
@@ -356,14 +373,14 @@ public class Main {
             return;
         }
 
-        if (REPOSITORY.existsByFileName(fileName)) {
+        if (repository.existsByFileName(fileName)) {
             ServerLogger.info("Track file kept, used by other tracks: id=" + trackId + ", file=" + fileName);
             return;
         }
 
-        Path file = MEDIA_DIR.resolve(fileName).normalize();
+        Path file = mediaDir.resolve(fileName).normalize();
 
-        if (!file.startsWith(MEDIA_DIR) || file.equals(MEDIA_DIR)) {
+        if (!file.startsWith(mediaDir) || file.equals(mediaDir)) {
             ServerLogger.warn("Refused to delete file outside media dir: id=" + trackId + ", file=" + fileName);
             return;
         }
@@ -398,7 +415,7 @@ public class Main {
     }
 
     private static void handleGetPlaylists(HttpExchange exchange) throws IOException {
-        List<Playlist> playlists = PLAYLIST_REPOSITORY.findAll();
+        List<Playlist> playlists = playlistRepository.findAll();
         sendJson(exchange, 200, GSON.toJson(playlists));
     }
 
@@ -430,7 +447,7 @@ public class Main {
             playlist.setLocations(new ArrayList<>());
         }
 
-        Playlist saved = PLAYLIST_REPOSITORY.save(playlist);
+        Playlist saved = playlistRepository.save(playlist);
         sendJson(exchange, 201, GSON.toJson(saved));
     }
 
@@ -452,7 +469,7 @@ public class Main {
             return;
         }
 
-        if (!PLAYLIST_REPOSITORY.deleteById(id)) {
+        if (!playlistRepository.deleteById(id)) {
             ServerLogger.warn("Playlist not found for delete: id=" + id);
             sendJson(exchange, 404, error("Playlist not found"));
             return;

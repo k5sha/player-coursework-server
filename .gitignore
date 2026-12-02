@@ -27,7 +27,10 @@ AGENTS.md
 ### NetBeans ###
 /nbproject/private/
 /nbbuild/
-/dist/
+dist/MusicPlayer/
+dist/*.jar
+dist/*.exe
+dist/*.msi
 /nbdist/
 /.nb-gradle/
 build/
@@ -40,4 +43,6 @@ build/
 ### Mac OS ###
 .DS_Store
 *.db
+*.tmp
+*.bak
 media/

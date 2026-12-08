@@ -7,6 +7,7 @@ import com.sun.net.httpserver.HttpServer;
 import ua.kpi.musicplayer.config.AppConfig;
 import ua.kpi.musicplayer.model.Playlist;
 import ua.kpi.musicplayer.model.Track;
+import ua.kpi.musicplayer.repository.Database;
 import ua.kpi.musicplayer.repository.PlaylistRepository;
 import ua.kpi.musicplayer.repository.TrackRepository;
 
@@ -42,15 +43,18 @@ public class Main {
         dbPath = config.dbPath().toString();
         mediaDir = config.mediaDir().toAbsolutePath().normalize();
 
-        Path database = Path.of(dbPath).toAbsolutePath().normalize();
-        Path databaseParent = database.getParent();
+        Path databaseFile = Path.of(dbPath).toAbsolutePath().normalize();
+        Path databaseParent = databaseFile.getParent();
         if (databaseParent != null) {
             Files.createDirectories(databaseParent);
         }
         Files.createDirectories(mediaDir);
 
-        repository = new TrackRepository(dbPath);
-        playlistRepository = new PlaylistRepository(dbPath);
+        Database database = new Database(databaseFile.toString());
+        database.initialize();
+
+        repository = new TrackRepository(database);
+        playlistRepository = new PlaylistRepository(database);
         ServerLogger.info("Configuration: " + config.summary());
 
         scanMediaDirectory();

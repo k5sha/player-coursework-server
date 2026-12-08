@@ -9,13 +9,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Properties;
 
-/**
- * Конфігурація сервера: порт, каталог media/ та шлях до SQLite-бази.
- *
- * <p>Читається з application.properties поруч із застосунком,
- * config/application.properties, ~/.musicplayer/application.properties
- * та з аргументів --port, --media, --db.</p>
- */
 public final class AppConfig {
 
     public static final int DEFAULT_PORT = 8080;

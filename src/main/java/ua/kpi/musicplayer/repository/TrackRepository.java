@@ -3,7 +3,6 @@ package ua.kpi.musicplayer.repository;
 import ua.kpi.musicplayer.model.Track;
 
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -12,57 +11,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class TrackRepository {
-    private final String dbUrl;
+    private final Database database;
 
-    public TrackRepository(String dbPath) {
-        this.dbUrl = "jdbc:sqlite:" + dbPath;
-        createTable();
-    }
-
-    private Connection connect() throws SQLException {
-        return DriverManager.getConnection(dbUrl);
-    }
-
-    private void createTable() {
-        String sql = """
-                CREATE TABLE IF NOT EXISTS tracks (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    title TEXT NOT NULL,
-                    artist TEXT NOT NULL,
-                    album TEXT,
-                    duration_seconds INTEGER NOT NULL,
-                    location TEXT NOT NULL,
-                    file_name TEXT
-                )
-                """;
-
-        try (Connection connection = connect();
-             Statement statement = connection.createStatement()) {
-            statement.execute(sql);
-            addFileNameColumnIfMissing(connection);
-        } catch (SQLException e) {
-            throw new RuntimeException("Failed to create tracks table", e);
-        }
-    }
-
-    private void addFileNameColumnIfMissing(Connection connection) throws SQLException {
-        boolean exists = false;
-
-        try (Statement statement = connection.createStatement();
-             ResultSet resultSet = statement.executeQuery("PRAGMA table_info(tracks)")) {
-            while (resultSet.next()) {
-                if ("file_name".equals(resultSet.getString("name"))) {
-                    exists = true;
-                    break;
-                }
-            }
-        }
-
-        if (!exists) {
-            try (Statement statement = connection.createStatement()) {
-                statement.execute("ALTER TABLE tracks ADD COLUMN file_name TEXT");
-            }
-        }
+    public TrackRepository(Database database) {
+        this.database = database;
     }
 
     public Track save(Track track) {
@@ -71,7 +23,7 @@ public class TrackRepository {
                 VALUES (?, ?, ?, ?, ?, ?)
                 """;
 
-        try (Connection connection = connect();
+        try (Connection connection = database.connect();
              PreparedStatement statement = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             statement.setString(1, track.getTitle());
             statement.setString(2, track.getArtist());
@@ -98,7 +50,7 @@ public class TrackRepository {
         String sql = "SELECT id, title, artist, album, duration_seconds, location, file_name FROM tracks ORDER BY id";
         List<Track> tracks = new ArrayList<>();
 
-        try (Connection connection = connect();
+        try (Connection connection = database.connect();
              PreparedStatement statement = connection.prepareStatement(sql);
              ResultSet resultSet = statement.executeQuery()) {
             while (resultSet.next()) {
@@ -114,7 +66,7 @@ public class TrackRepository {
     public boolean existsByFileName(String fileName) {
         String sql = "SELECT 1 FROM tracks WHERE file_name = ? LIMIT 1";
 
-        try (Connection connection = connect();
+        try (Connection connection = database.connect();
              PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, fileName);
 
@@ -129,7 +81,7 @@ public class TrackRepository {
     public Track findById(long id) {
         String sql = "SELECT id, title, artist, album, duration_seconds, location, file_name FROM tracks WHERE id = ?";
 
-        try (Connection connection = connect();
+        try (Connection connection = database.connect();
              PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setLong(1, id);
 
@@ -156,9 +108,10 @@ public class TrackRepository {
     public boolean deleteById(long id) {
         String sql = "DELETE FROM tracks WHERE id = ?";
 
-        try (Connection connection = connect();
+        try (Connection connection = database.connect();
              PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setLong(1, id);
+
             return statement.executeUpdate() > 0;
         } catch (SQLException e) {
             throw new RuntimeException("Failed to delete track", e);

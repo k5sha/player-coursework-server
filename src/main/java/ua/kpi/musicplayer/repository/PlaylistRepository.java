@@ -1,136 +1,212 @@
 package ua.kpi.musicplayer.repository;
 
-import com.google.gson.Gson;
-import com.google.gson.reflect.TypeToken;
 import ua.kpi.musicplayer.ServerLogger;
 import ua.kpi.musicplayer.model.Playlist;
 
-import java.lang.reflect.Type;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public class PlaylistRepository {
-    private static final Gson GSON = new Gson();
-    private static final Type LOCATIONS_TYPE = new TypeToken<List<String>>() {
-    }.getType();
+    private final Database database;
 
-    private final String dbUrl;
-
-    public PlaylistRepository(String dbPath) {
-        this.dbUrl = "jdbc:sqlite:" + dbPath;
-        createTable();
-    }
-
-    private Connection connect() throws SQLException {
-        return DriverManager.getConnection(dbUrl);
-    }
-
-    private void createTable() {
-        String sql = """
-                CREATE TABLE IF NOT EXISTS playlists (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    locations TEXT NOT NULL
-                )
-                """;
-
-        try (Connection connection = connect();
-             Statement statement = connection.createStatement()) {
-            statement.execute(sql);
-        } catch (SQLException e) {
-            throw new RuntimeException("Failed to create playlists table", e);
-        }
+    public PlaylistRepository(Database database) {
+        this.database = database;
     }
 
     public Playlist save(Playlist playlist) {
-        Long existingId = findIdByName(playlist.getName());
+        String name = playlist.getName() == null ? null : playlist.getName().trim();
 
-        if (existingId != null) {
-            String sql = "UPDATE playlists SET locations = ? WHERE id = ?";
-
-            try (Connection connection = connect();
-                 PreparedStatement statement = connection.prepareStatement(sql)) {
-                statement.setString(1, GSON.toJson(playlist.getLocations()));
-                statement.setLong(2, existingId);
-                statement.executeUpdate();
-
-                playlist.setId(existingId);
-                ServerLogger.info("Playlist updated: id=" + existingId + ", name=" + playlist.getName()
-                        + ", tracks=" + playlist.getLocations().size());
-                return playlist;
-            } catch (SQLException e) {
-                throw new RuntimeException("Failed to update playlist", e);
-            }
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("Playlist name is required");
         }
 
-        String sql = "INSERT INTO playlists (name, locations) VALUES (?, ?)";
+        List<String> locations = playlist.getLocations() == null
+                ? List.of()
+                : playlist.getLocations();
 
-        try (Connection connection = connect();
-             PreparedStatement statement = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
-            statement.setString(1, playlist.getName());
-            statement.setString(2, GSON.toJson(playlist.getLocations()));
-            statement.executeUpdate();
+        try (Connection connection = database.connect()) {
+            connection.setAutoCommit(false);
 
-            try (ResultSet keys = statement.getGeneratedKeys()) {
-                if (keys.next()) {
-                    playlist.setId(keys.getLong(1));
-                }
+            try {
+                long playlistId = upsertPlaylist(connection, name);
+                int linkedTracks = replacePlaylistTracks(connection, playlistId, locations);
+                List<String> savedLocations = loadLocations(connection, playlistId);
+
+                connection.commit();
+
+                playlist.setId(playlistId);
+                playlist.setName(name);
+                playlist.setLocations(savedLocations);
+
+                ServerLogger.info("Playlist saved: id=" + playlistId + ", name=" + name
+                        + ", tracks=" + linkedTracks);
+                return playlist;
+            } catch (SQLException | RuntimeException e) {
+                connection.rollback();
+                throw new RuntimeException("Failed to save playlist", e);
             }
-
-            ServerLogger.info("Playlist created: id=" + playlist.getId() + ", name=" + playlist.getName()
-                    + ", tracks=" + playlist.getLocations().size());
-            return playlist;
         } catch (SQLException e) {
             throw new RuntimeException("Failed to save playlist", e);
         }
     }
 
-    private Long findIdByName(String name) {
-        String sql = "SELECT id FROM playlists WHERE name = ? LIMIT 1";
+    private long upsertPlaylist(Connection connection, String name) throws SQLException {
+        String findSql = "SELECT id FROM playlists WHERE name = ? LIMIT 1";
 
-        try (Connection connection = connect();
-             PreparedStatement statement = connection.prepareStatement(sql)) {
+        try (PreparedStatement statement = connection.prepareStatement(findSql)) {
             statement.setString(1, name);
 
             try (ResultSet resultSet = statement.executeQuery()) {
-                return resultSet.next() ? resultSet.getLong("id") : null;
+                if (resultSet.next()) {
+                    return resultSet.getLong("id");
+                }
             }
-        } catch (SQLException e) {
-            throw new RuntimeException("Failed to find playlist by name", e);
+        }
+
+        String insertSql = "INSERT INTO playlists (name) VALUES (?)";
+
+        try (PreparedStatement statement = connection.prepareStatement(
+                insertSql, Statement.RETURN_GENERATED_KEYS)) {
+            statement.setString(1, name);
+            statement.executeUpdate();
+
+            try (ResultSet keys = statement.getGeneratedKeys()) {
+                if (keys.next()) {
+                    return keys.getLong(1);
+                }
+            }
+        }
+
+        throw new SQLException("Failed to create playlist, no generated id");
+    }
+
+    private int replacePlaylistTracks(Connection connection, long playlistId,
+                                      List<String> locations) throws SQLException {
+        String deleteSql = "DELETE FROM playlist_tracks WHERE playlist_id = ?";
+
+        try (PreparedStatement statement = connection.prepareStatement(deleteSql)) {
+            statement.setLong(1, playlistId);
+            statement.executeUpdate();
+        }
+
+        String findTrackSql = "SELECT id FROM tracks WHERE location = ? ORDER BY id LIMIT 1";
+        String insertSql = """
+                INSERT INTO playlist_tracks (playlist_id, track_id, position)
+                VALUES (?, ?, ?)
+                """;
+        Set<Long> linkedTracks = new HashSet<>();
+        int position = 0;
+
+        try (PreparedStatement findStatement = connection.prepareStatement(findTrackSql);
+             PreparedStatement insertStatement = connection.prepareStatement(insertSql)) {
+            for (String location : locations) {
+                if (location == null || location.isBlank()) {
+                    continue;
+                }
+
+                Long trackId = findTrackId(findStatement, location);
+
+                if (trackId == null) {
+                    ServerLogger.warn("Playlist item skipped, track not found: playlistId="
+                            + playlistId + ", location=" + location);
+                    continue;
+                }
+
+                if (!linkedTracks.add(trackId)) {
+                    continue;
+                }
+
+                insertStatement.setLong(1, playlistId);
+                insertStatement.setLong(2, trackId);
+                insertStatement.setInt(3, position++);
+                insertStatement.executeUpdate();
+            }
+        }
+
+        return position;
+    }
+
+    private Long findTrackId(PreparedStatement statement, String location) throws SQLException {
+        statement.setString(1, location);
+
+        try (ResultSet resultSet = statement.executeQuery()) {
+            return resultSet.next() ? resultSet.getLong("id") : null;
         }
     }
 
-    public List<Playlist> findAll() {
-        String sql = "SELECT id, name, locations FROM playlists ORDER BY id";
-        List<Playlist> playlists = new ArrayList<>();
+    private List<String> loadLocations(Connection connection, long playlistId) throws SQLException {
+        String sql = """
+                SELECT t.location
+                FROM playlist_tracks pt
+                JOIN tracks t ON t.id = pt.track_id
+                WHERE pt.playlist_id = ?
+                ORDER BY pt.position
+                """;
+        List<String> locations = new ArrayList<>();
 
-        try (Connection connection = connect();
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, playlistId);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    locations.add(resultSet.getString("location"));
+                }
+            }
+        }
+
+        return locations;
+    }
+
+    public List<Playlist> findAll() {
+        String sql = """
+                SELECT p.id AS playlist_id, p.name AS playlist_name, t.location
+                FROM playlists p
+                LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
+                LEFT JOIN tracks t ON t.id = pt.track_id
+                ORDER BY p.id, pt.position
+                """;
+        Map<Long, Playlist> playlists = new LinkedHashMap<>();
+
+        try (Connection connection = database.connect();
              PreparedStatement statement = connection.prepareStatement(sql);
              ResultSet resultSet = statement.executeQuery()) {
             while (resultSet.next()) {
-                Playlist playlist = new Playlist();
-                playlist.setId(resultSet.getLong("id"));
-                playlist.setName(resultSet.getString("name"));
-                playlist.setLocations(GSON.fromJson(resultSet.getString("locations"), LOCATIONS_TYPE));
-                playlists.add(playlist);
+                long playlistId = resultSet.getLong("playlist_id");
+                Playlist playlist = playlists.get(playlistId);
+
+                if (playlist == null) {
+                    playlist = new Playlist();
+                    playlist.setId(playlistId);
+                    playlist.setName(resultSet.getString("playlist_name"));
+                    playlists.put(playlistId, playlist);
+                }
+
+                String location = resultSet.getString("location");
+
+                if (location != null) {
+                    playlist.getLocations().add(location);
+                }
             }
         } catch (SQLException e) {
             throw new RuntimeException("Failed to load playlists", e);
         }
 
-        return playlists;
+        return new ArrayList<>(playlists.values());
     }
 
     public boolean deleteById(long id) {
         String sql = "DELETE FROM playlists WHERE id = ?";
 
-        try (Connection connection = connect();
+        try (Connection connection = database.connect();
              PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setLong(1, id);
             return statement.executeUpdate() > 0;

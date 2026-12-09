@@ -4,6 +4,8 @@
 [![Maven Compiler](https://img.shields.io/badge/Maven_Compiler-3.16.0-C71A36?logo=apachemaven&logoColor=white)](https://maven.apache.org/plugins/maven-compiler-plugin/)
 [![SQLite JDBC](https://img.shields.io/badge/SQLite_JDBC-3.54.1.0-003B57?logo=sqlite&logoColor=white)](https://github.com/xerial/sqlite-jdbc)
 
+> 🔗 **Клієнт:** [k5sha/player-coursework-client](https://github.com/k5sha/player-coursework-client)
+
 ## 💡 Ідея 
 Легкий HTTP-медіасервер без важких фреймворків, вбудований `com.sun.net.httpserver.HttpServer`, JSON-серіалізація через Gson, каталог треків і плейлистів у SQLite (`tracks.db`) та локальне файлове сховище `media/`
 
@@ -33,33 +35,48 @@
 
 > Помилки повертаються як `{"error": "…"}` з кодами `400` / `404` / `405` / `500`.
 
+> 🔗 Клієнтська частина: [`player-coursework-client`](https://github.com/k5sha/player-coursework-client)
 
 ## 📁 Структура проєкту
 
 ```text
 player-coursework-server/
-├── media/                                # сховище аудіофайлів (створюється автоматично)
+├── .github/
+│   └── workflows/
+│       └── release.yml                   # CI: збірка релізних артефактів
+├── .gitattributes                        # LF/CRLF для скриптів
+├── .gitignore
+├── packaging/
+│   ├── README.txt                        # README для архівів релізу
+│   ├── application.properties            # приклад конфігурації
+│   ├── run-server.bat                    # запуск на Windows
+│   └── run-server.sh                     # запуск на macOS/Linux
 ├── src/main/java/ua/kpi/musicplayer/
 │   ├── Main.java                         # HTTP-сервер, маршрути та обробники запитів
 │   ├── ServerLogger.java                 # консольний логер
+│   ├── config/AppConfig.java             # порт, media/, tracks.db
 │   ├── model/
 │   │   ├── Track.java                    # модель треку
 │   │   └── Playlist.java                 # модель плейлиста
 │   └── repository/
+│       ├── Database.java                 # підключення та схема SQLite
 │       ├── TrackRepository.java          # доступ до таблиці tracks
 │       └── PlaylistRepository.java       # доступ до таблиці playlists
 ├── pom.xml                               # Maven-конфігурація
+├── README.md
+├── RELEASE.md                            # інструкції до релізу
+├── media/                                # аудіофайли (створюється під час роботи)
 └── tracks.db                             # база SQLite (створюється під час роботи)
 ```
 
-`media/` і `tracks.db` створюються під час роботи сервера
+`media/` і `tracks.db` створюються під час роботи сервера; `target/` — під час збірки.
 
 ## 🚀 Запуск
 
 **Вимоги**: JDK 25, Apache Maven
 
 ```bash
-# 1. Зібрати та встановити модулі у локальний репозиторій Maven
+# 1. Зібрати проєкт
 mvn clean compile
 
 # 2. Запуск сервера 

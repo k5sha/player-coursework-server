@@ -55,6 +55,11 @@ player-coursework-server/
 │   ├── Main.java                         # HTTP-сервер, маршрути та обробники запитів
 │   ├── ServerLogger.java                 # консольний логер
 │   ├── config/AppConfig.java             # порт, media/, tracks.db
+│   ├── service/
+│   │   ├── TrackService.java             # бізнес-логіка треків і медіафайлів
+│   │   ├── PlaylistService.java          # бізнес-логіка плейлистів
+│   │   ├── ValidationException.java      # помилка валідних даних (400)
+│   │   └── NotFoundException.java        # відсутній ресурс (404)
 │   ├── model/
 │   │   ├── Track.java                    # модель треку
 │   │   └── Playlist.java                 # модель плейлиста
